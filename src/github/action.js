@@ -1,5 +1,8 @@
 const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
+const { normalizeLanguage } = require('../language');
+const { parseDiff } = require('../diff/parse-diff');
+const { selectDiff } = require('../diff/select-diff');
 const { createGitHubClient } = require('./client');
 const {
   resolveLifecycleContext,
@@ -9,7 +12,9 @@ const {
 
 const {
   SKIP_COMMENT_MARKER: SKIP_MARKER,
-  DENIED_COMMENT_MARKER: DENIED_MARKER
+  DENIED_COMMENT_MARKER: DENIED_MARKER,
+  fillReportLink,
+  safeHttpsUrl
 } = require('../render/markdown-comment');
 
 function parseArgs(argv) {
@@ -75,61 +80,35 @@ function buildContextFile(result, env = process.env) {
   };
 }
 
+const NOTICES = {
+  en: {
+    empty: 'This pull request has nothing to explain: no code changes, or only files that are not sent to the model, such as lockfiles.',
+    large: (lines, limit) => `This pull request changes ${lines} lines, more than the limit of ${limit}, so it was not explained. Raise \`max_lines\` to change that.`,
+    denied: 'Only people with write access can run `/explain`, because it spends the repository\'s AI credits.'
+  },
+  'pt-BR': {
+    empty: 'Este pull request não tem o que explicar: não muda código, ou só muda arquivos que não vão para o modelo, como lockfiles.',
+    large: (lines, limit) => `Este pull request altera ${lines} linhas, acima do limite de ${limit}, então não foi explicado. Aumente \`max_lines\` para mudar isso.`,
+    denied: 'Só quem tem permissão de escrita pode usar `/explain`, porque o comando gasta os créditos de IA do repositório.'
+  }
+};
+
 function buildSkipBody({ language = 'en', linesChanged = '0', maxLines = '15000', diffEmpty = false }) {
-  if (language === 'pt-BR') {
-    if (diffEmpty) {
-      return [
-        SKIP_MARKER,
-        '### PR Explainer AI',
-        'Ignorado: o pull request não contém alterações de código para analisar.',
-        '',
-        'O último comentário válido não foi substituído.'
-      ].join('\n');
-    }
-    return [
-      SKIP_MARKER,
-      '### PR Explainer AI',
-      `Ignorado: ${linesChanged} linhas alteradas excedem o limite de ${maxLines}.`,
-      '',
-      'O último comentário válido não foi substituído.'
-    ].join('\n');
-  }
-  if (diffEmpty) {
-    return [
-      SKIP_MARKER,
-      '### PR Explainer AI',
-      'Skipped: the pull request has no code changes to analyze.',
-      '',
-      'The last valid explanation was not overwritten.'
-    ].join('\n');
-  }
-  return [
-    SKIP_MARKER,
-    '### PR Explainer AI',
-    `Skipped: ${linesChanged} changed lines exceeds the limit of ${maxLines}.`,
-    '',
-    'The last valid explanation was not overwritten.'
-  ].join('\n');
+  const notices = NOTICES[language] || NOTICES.en;
+  return `${SKIP_MARKER}\n${diffEmpty ? notices.empty : notices.large(linesChanged, maxLines)}`;
 }
 
 function buildDeniedBody({ language = 'en' }) {
-  if (language === 'pt-BR') {
-    return [
-      DENIED_MARKER,
-      '### PR Explainer AI',
-      'Somente usuários com permissão de escrita, manutenção ou administração podem solicitar `/explain`.'
-    ].join('\n');
-  }
-  return [
-    DENIED_MARKER,
-    '### PR Explainer AI',
-    'Only users with write, maintain, or admin permission can request `/explain`.'
-  ].join('\n');
+  return `${DENIED_MARKER}\n${(NOTICES[language] || NOTICES.en).denied}`;
 }
 
 async function runAction(command, args, env = process.env) {
+  if (command === 'explainable') {
+    return selectDiff(parseDiff(readFileSync(args['diff-file'], 'utf8'))).text !== '';
+  }
+
   const event = readJsonFile(env.GITHUB_EVENT_PATH);
-  const language = env.INPUT_LANGUAGE || env.EXPLAINER_LANGUAGE || 'en';
+  const language = normalizeLanguage(env.INPUT_LANGUAGE || env.EXPLAINER_LANGUAGE);
   const token = env.GITHUB_TOKEN || env.INPUT_GITHUB_TOKEN || '';
 
   if (command === 'resolve') {
@@ -158,12 +137,8 @@ async function runAction(command, args, env = process.env) {
       pr_title: context.prTitle,
       head_sha: context.headSha,
       base_ref: context.baseRef,
-      base_sha: context.baseSha,
       commit_sha: context.commitSha,
-      context_file: contextFile,
-      should_generate: result.mode === 'generate' ? 'true' : 'false',
-      should_mark_outdated: result.mode === 'outdated' ? 'true' : 'false',
-      permission_denied: result.mode === 'denied' ? 'true' : 'false'
+      context_file: contextFile
     });
 
     console.log(`Lifecycle mode: ${result.mode}${result.reason ? ` (${result.reason})` : ''}`);
@@ -189,14 +164,14 @@ async function runAction(command, args, env = process.env) {
     if (!bodyPath || !existsSync(bodyPath)) {
       throw new Error(`Markdown comment file not found: ${bodyPath}`);
     }
-    const body = readFileSync(bodyPath, 'utf8').trim();
+    const runUrl = env.GITHUB_RUN_ID && `${env.GITHUB_SERVER_URL || 'https://github.com'}/${owner}/${repo}/actions/runs/${env.GITHUB_RUN_ID}`;
+    const body = fillReportLink(readFileSync(bodyPath, 'utf8'), { url: [env.PAGES_DEPLOYMENT_URL, env.ARTIFACT_URL, runUrl].find(safeHttpsUrl), language }).trim();
     if (!body) throw new Error('Markdown comment file is empty.');
     const result = await postOrUpdateComment(client, {
       owner,
       repo,
       issueNumber,
-      body,
-      marker: args.marker || undefined
+      body
     });
     console.log(`PR comment ${result.action}: ${result.commentId}`);
     return result;
@@ -248,9 +223,10 @@ async function main() {
 
   try {
     if (!command) {
-      throw new Error('Usage: action.js <resolve|comment|outdated|skip|denied> [options]');
+      throw new Error('Usage: action.js <resolve|explainable|comment|outdated|skip|denied> [options]');
     }
-    await runAction(command, args, process.env);
+    const result = await runAction(command, args, process.env);
+    if (command === 'explainable') console.log(result);
   } catch (error) {
     console.error(error instanceof Error ? `Error: ${error.message}` : error);
     process.exitCode = 1;

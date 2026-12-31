@@ -6,20 +6,14 @@ on:
   issue_comment:
     types: [created]
 
-concurrency:
-  group: pr-explainer-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   explain:
     if: |
       github.event_name == 'pull_request_target' ||
-      (github.event_name == 'issue_comment' &&
-       github.event.issue.pull_request &&
-       (startsWith(github.event.comment.body, '/explain') ||
-        startsWith(github.event.comment.body, '/EXPLAIN') ||
-        startsWith(github.event.comment.body, '/Explain')))
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/explain'))
     runs-on: ubuntu-latest
+    concurrency:
+      group: explain-${{ github.event.pull_request.number || github.event.issue.number }}
     permissions:
       contents: read
       pull-requests: write

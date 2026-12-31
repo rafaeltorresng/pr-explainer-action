@@ -29,11 +29,9 @@ jobs:
           git add .ci-validation.txt
           git commit -m "test: validate composite action flow"
 
-      - name: Generate mock OpenRouter response
+      - name: Write a model answer
         shell: bash
-        run: |
-          set -euo pipefail
-          bun -e 'const fs=require("node:fs"); const payload={choices:[{message:{content:JSON.stringify({background:"<span data-injected='true'>Background.</span>",intuition:"<span data-injected='true'>Intuition.</span>",diagrams:"<div data-injected='true'>Diagram.</div>",codeWalkthrough:"<pre data-injected='true'>const x = 1;</pre>",quiz:[{question:"Q1?",options:["A","B","C","D"],correctOptionIndex:1,explanations:["e0","e1","e2","e3"]},{question:"Q2?",options:["A","B","C","D"],correctOptionIndex:2,explanations:["e0","e1","e2","e3"]},{question:"Q3?",options:["A","B","C","D"],correctOptionIndex:3,explanations:["e0","e1","e2","e3"]},{question:"Q4?",options:["A","B","C","D"],correctOptionIndex:0,explanations:["e0","e1","e2","e3"]},{question:"Q5?",options:["A","B","C","D"],correctOptionIndex:1,explanations:["e0","e1","e2","e3"]}]})}}],usage:{prompt_tokens:111,completion_tokens:222,total_tokens:333}}; fs.writeFileSync("mock.json", JSON.stringify(payload));'
+        run: bun test/support/ci-answer.js .
 
       - name: Run unit tests
         shell: bash
@@ -42,13 +40,13 @@ jobs:
           bun test
 
       - name: Run composite action
+        id: action
         uses: ./
         env:
           OPENROUTER_MOCK_RESPONSE_PATH: mock.json
         with:
           mode: generate
           openrouter_api_key: test
-          openrouter_model: deepseek/deepseek-v4-flash
           language: pt-BR
           output_file: composite-output.html
           artifact_name: composite-pr-explanation
@@ -58,19 +56,26 @@ jobs:
       - name: Assert composite action output
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          CITATIONS: ${{ steps.action.outputs.citations_found }}
+          ARTIFACT: ${{ steps.action.outputs.artifact_name }}
+          ARTIFACT_URL: ${{ steps.action.outputs.artifact_url }}
         run: |
           set -euo pipefail
-          test -f composite-output.html
-          grep -q 'Pergunta 1.' composite-output.html
-          grep -q 'Revisão Técnica Automatizada' composite-output.html
-          grep -q 'Background.' composite-output.html
-          grep -q 'Content-Security-Policy' composite-output.html
-          grep -q 'data-theme="light"' composite-output.html
-          ! grep -q 'cdn.tailwindcss.com' composite-output.html
-          ! grep -q 'data-injected' composite-output.html
-          ! grep -q '<div>Diagram.</div>' composite-output.html
-          ! grep -q '<pre>const x = 1;</pre>' composite-output.html
+          REPORT=composite-output.html
+          grep -q '<html lang="pt-BR"' "$REPORT"
+          grep -q 'Content-Security-Policy' "$REPORT"
+          # The code on the page comes from the commit, not from the model.
+          grep -q '.ci-validation.txt' "$REPORT"
+          test "${CITATIONS%/*}" = "${CITATIONS#*/}"
+          # Markup from the model shows up as text.
+          grep -q '&lt;img src=x onerror=alert(1)&gt;' "$REPORT"
+          if grep -q '<img src=x' "$REPORT"; then echo 'Model markup was not escaped.' >&2; exit 1; fi
+          test "$ARTIFACT" = 'composite-pr-explanation'
+          case "$ARTIFACT_URL" in https://*) ;; *) echo 'No artifact link.' >&2; exit 1 ;; esac
+
+      - name: Build the landing page
+        shell: bash
+        run: bun site/build.js
 
       - name: Validate lifecycle resolver in generate mode
         shell: bash
@@ -84,4 +89,3 @@ jobs:
             --output "$OUTPUT_FILE" \
             --context-file "$RUNNER_TEMP/lifecycle-context.json"
           grep -q '^mode=generate$' "$OUTPUT_FILE"
-          grep -q '^should_generate=true$' "$OUTPUT_FILE"

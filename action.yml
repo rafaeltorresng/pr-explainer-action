@@ -1,9 +1,9 @@
 name: 'PR Explainer AI'
-description: 'Transform pull requests into an editorial, interactive technical learning experience with multi-provider AI.'
+description: 'Explains every pull request on one page, with the real code beside the words and a quiz at the end.'
 author: 'Rafael Torres'
 branding:
   icon: 'book-open'
-  color: 'purple'
+  color: 'green'
 
 inputs:
   # Provider & Authentication
@@ -12,27 +12,27 @@ inputs:
     required: false
     default: 'openrouter'
   ai_api_key:
-    description: 'Generic AI API key. Fallbacks to openrouter_api_key or provider-specific environment variables.'
+    description: 'API key for the chosen provider. With OpenRouter, openrouter_api_key also works.'
     required: false
     default: ''
   ai_model:
-    description: 'Model identifier. Overrides openrouter_model when provided.'
+    description: 'Model identifier. Empty uses the default of the chosen provider.'
     required: false
     default: ''
   ai_base_url:
-    description: 'Custom base URL endpoint override.'
+    description: 'Base URL of an OpenAI-compatible endpoint, to use another provider or a self-hosted model.'
     required: false
     default: ''
 
   # Backward compatibility inputs
   openrouter_api_key:
-    description: 'OpenRouter API key used to call the LLM (legacy input, preserved for compatibility).'
+    description: 'OpenRouter API key. Same as ai_api_key with ai_provider set to openrouter.'
     required: false
     default: ''
   openrouter_model:
-    description: 'OpenRouter model identifier. Default: deepseek/deepseek-v4-flash.'
+    description: 'OpenRouter model identifier. Default: deepseek/deepseek-v4.1-flash.'
     required: false
-    default: 'deepseek/deepseek-v4-flash'
+    default: ''
 
   # Lifecycle
   mode:
@@ -41,26 +41,30 @@ inputs:
     default: 'auto'
 
   # Context & Limits
+  fact_check:
+    description: 'Check the draft against the diff, answer its questions again without seeing the marked answers, and drop the ones that differ. Sends about four more requests and roughly doubles the cost.'
+    required: false
+    default: 'true'
   enable_context_retrieval:
-    description: 'Whether to selectively retrieve referenced local scripts from the exact analyzed commit.'
+    description: 'Also send the full version of the most changed files, and scripts a changed workflow runs, read from the exact commit under review.'
     required: false
     default: 'true'
   max_context_files:
-    description: 'Maximum number of local context files to inspect.'
+    description: 'Maximum number of full files to send.'
     required: false
-    default: '2'
+    default: '6'
   max_context_bytes:
-    description: 'Maximum total bytes of selective context to read.'
+    description: 'Maximum total size of those files, in bytes.'
     required: false
-    default: '8192'
+    default: '49152'
   max_lines:
     description: 'Maximum added plus deleted lines allowed before skipping generation.'
     required: false
     default: '15000'
   max_output_tokens:
-    description: 'Maximum completion tokens requested from the provider. The effective value is capped per provider.'
+    description: 'Maximum output tokens per request, reasoning included. Capped per provider.'
     required: false
-    default: '16384'
+    default: '32768'
 
   # Language & Deliverables
   language:
@@ -76,9 +80,13 @@ inputs:
     required: false
     default: 'pr-explanation.md'
   artifact_name:
-    description: 'Artifact name used when uploading the generated HTML.'
+    description: 'Artifact name. Setting it uploads the report as a zip with this name. Left as it is, the HTML is uploaded unzipped and the artifact is named after output_file.'
     required: false
     default: 'pr-explanation-html'
+  zip_artifact:
+    description: 'Upload the report as a zip even when artifact_name is not set.'
+    required: false
+    default: 'false'
   retention_days:
     description: 'Retention days for the uploaded HTML artifact.'
     required: false
@@ -88,7 +96,7 @@ inputs:
     required: false
     default: ''
   comment_on_pr:
-    description: 'Whether to post or idempotently update a PR comment with Markdown summary and artifact link.'
+    description: 'Post one short comment with the summary and a link to the report, and update it on later runs.'
     required: false
     default: 'true'
   publish_pages:
@@ -122,8 +130,11 @@ outputs:
     description: 'Added plus deleted lines counted from the git diff.'
     value: ${{ steps.diff.outputs.lines_changed }}
   artifact_name:
-    description: 'Artifact name used by the upload step.'
-    value: ${{ inputs.artifact_name }}
+    description: 'Name of the uploaded artifact.'
+    value: ${{ steps.explain.outputs.artifact_name }}
+  artifact_url:
+    description: 'Link to the uploaded report. Opening it requires read access to the repository.'
+    value: ${{ steps.artifact.outputs.artifact-url }}
   commit_sha:
     description: 'Head commit SHA analyzed.'
     value: ${{ steps.explain.outputs.commit_sha }}
@@ -139,8 +150,11 @@ outputs:
   cost_usd:
     description: 'Provider-reported cost in USD, when the provider exposes it.'
     value: ${{ steps.explain.outputs.cost_usd }}
+  citations_found:
+    description: 'Code references found in the repository out of those the model gave, for example 24/25.'
+    value: ${{ steps.explain.outputs.citations_found }}
   context_files_count:
-    description: 'Number of selective context files inspected.'
+    description: 'Number of full files sent along with the diff.'
     value: ${{ steps.explain.outputs.context_files_count }}
   markdown_output_file:
     description: 'Path to generated Markdown report file.'
@@ -232,7 +246,8 @@ runs:
         if [ "$LINES_CHANGED" -le "$INPUT_MAX_LINES" ]; then
           # Do not materialize an unbounded diff when generation will be skipped.
           git diff "origin/${BASE_REF}...${HEAD_SHA}" > "$DIFF_FILE"
-          if [ -s "$DIFF_FILE" ]; then
+          # False for an empty diff, and for one with only lockfiles or generated files.
+          if [ "$(bun "$GITHUB_ACTION_PATH/src/github/action.js" explainable --diff-file "$DIFF_FILE")" = "true" ]; then
             SHOULD_RUN=true
           else
             DIFF_EMPTY=true
@@ -258,28 +273,36 @@ runs:
         EXPLAINER_LANGUAGE: ${{ inputs.language }}
         OUTPUT_FILE: ${{ inputs.output_file }}
         MARKDOWN_OUTPUT_FILE: ${{ inputs.markdown_output_file }}
-        ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        FACT_CHECK: ${{ inputs.fact_check }}
         ENABLE_CONTEXT_RETRIEVAL: ${{ inputs.enable_context_retrieval }}
         MAX_CONTEXT_FILES: ${{ inputs.max_context_files }}
         MAX_CONTEXT_BYTES: ${{ inputs.max_context_bytes }}
-        MAX_LINES: ${{ inputs.max_lines }}
         MAX_OUTPUT_TOKENS: ${{ inputs.max_output_tokens }}
         PUBLISH_PAGES: ${{ inputs.publish_pages }}
         PAGES_OUTPUT_DIR: ${{ inputs.pages_output_dir }}
         PAGES_DEPLOYMENT_URL: ${{ inputs.pages_deployment_url }}
         PR_CONTEXT_FILE: ${{ steps.lifecycle.outputs.context_file }}
         DIFF_FILE: ${{ steps.diff.outputs.diff_file }}
-        GITHUB_TOKEN: ${{ inputs.github_token }}
+        ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        ZIP_ARTIFACT: ${{ inputs.zip_artifact == 'true' || inputs.artifact_name != 'pr-explanation-html' }}
       run: |
         set -euo pipefail
         bun "$GITHUB_ACTION_PATH/explain-pr.js" "$DIFF_FILE" "$OUTPUT_FILE"
+        # An artifact that is not zipped takes the name of its file.
+        if [ "$ZIP_ARTIFACT" != "true" ]; then ARTIFACT_NAME="$(basename "$OUTPUT_FILE")"; fi
+        echo "zip=$ZIP_ARTIFACT" >> "$GITHUB_OUTPUT"
+        echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
 
-    - name: Upload HTML artifact
+    # The name matters even without a zip: "overwrite" deletes the artifact it names.
+    - name: Upload report
+      id: artifact
       if: steps.lifecycle.outputs.mode == 'generate' && steps.diff.outputs.should_run == 'true'
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ inputs.artifact_name }}
+        name: ${{ steps.explain.outputs.artifact_name }}
         path: ${{ inputs.output_file }}
+        archive: ${{ steps.explain.outputs.zip }}
+        overwrite: true
         retention-days: ${{ inputs.retention_days }}
 
     - name: Upload prepared Pages directory
@@ -288,6 +311,7 @@ runs:
       with:
         name: ${{ inputs.artifact_name }}-pages
         path: ${{ inputs.pages_output_dir }}
+        overwrite: true
         retention-days: ${{ inputs.retention_days }}
 
     - name: Update PR comment
@@ -297,6 +321,9 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         PR_CONTEXT_FILE: ${{ steps.lifecycle.outputs.context_file }}
         MARKDOWN_OUTPUT_FILE: ${{ inputs.markdown_output_file }}
+        INPUT_LANGUAGE: ${{ inputs.language }}
+        PAGES_DEPLOYMENT_URL: ${{ inputs.pages_deployment_url }}
+        ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
       run: |
         set -euo pipefail
         bun "$GITHUB_ACTION_PATH/src/github/action.js" comment \

@@ -5,3 +5,5 @@ pr-explanation-*.md
 pages-dist/
 composite-output.html
 .env
+site/dist/
+mock.json

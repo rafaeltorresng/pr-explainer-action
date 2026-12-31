@@ -11,10 +11,10 @@ function permissionAllowsExplain(permission) {
 }
 
 /**
- * Resolves the login that owns comments created by this Action. With the
- * default GITHUB_TOKEN this is the GitHub Actions bot; with a PAT it is the
- * token owner. Returning null makes callers fall back to bot-authored comments
- * only, which fails closed for spoofed user comments.
+ * Resolves the login that owns comments created by this Action. With a
+ * personal token this is its owner. The default GITHUB_TOKEN usually may not
+ * read its own identity, so callers then accept bot-authored comments only,
+ * which still keeps a comment written by a person from being taken over.
  */
 async function resolveAuthenticatedLogin(octokit) {
   if (
@@ -37,8 +37,9 @@ async function resolveAuthenticatedLogin(octokit) {
 
 function containsExplainerMarker(body, markers) {
   if (!body) return false;
-  const text = String(body);
-  return markers.some((marker) => text.includes(marker));
+  // A marker counts only on a line of its own, never inside text or a file name.
+  const lines = String(body).split(/\r?\n/);
+  return markers.some((marker) => lines.includes(marker));
 }
 
 function isOwnComment(comment, authorLogin) {
@@ -329,7 +330,9 @@ async function resolveLifecycleContext({ eventName, event, client, env = process
     if (action === 'opened' || action === 'reopened' || action === 'ready_for_review') {
       return { ...context, mode: 'generate', reason: `pull_request.${action}` };
     }
-    if (action === 'synchronize' || action === 'edited') {
+    // An edited title or description leaves the code as explained. A new base does not.
+    const baseChanged = action === 'edited' && Boolean(event.changes && event.changes.base);
+    if (action === 'synchronize' || baseChanged) {
       return { ...context, mode: 'outdated', reason: `pull_request.${action}` };
     }
 
