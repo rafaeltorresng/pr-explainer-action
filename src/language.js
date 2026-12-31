@@ -1,13 +1,13 @@
 const { DEFAULT_LANGUAGE } = require('./config');
 
 const LANGUAGES = {
-  en: ['en', 'en-us', 'en_us', 'english'],
-  'pt-BR': ['pt', 'pt-br', 'pt_br', 'portuguese']
+  en: ['en', 'en-us', 'english'],
+  'pt-BR': ['pt', 'pt-br', 'portuguese']
 };
 
 function normalizeLanguage(input) {
   if (!input) return DEFAULT_LANGUAGE;
-  const value = String(input).trim().toLowerCase();
+  const value = String(input).trim().toLowerCase().replace('_', '-');
   const match = Object.keys(LANGUAGES).find((language) => LANGUAGES[language].includes(value));
   if (match) return match;
   throw new Error(`Unsupported language "${input}". Supported values: ${Object.keys(LANGUAGES).join(', ')}`);
