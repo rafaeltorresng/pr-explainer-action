@@ -20,6 +20,7 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Create local validation commit
+        id: commit
         shell: bash
         run: |
           set -euo pipefail
@@ -28,8 +29,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .ci-validation.txt
           git commit -m "test: validate composite action flow"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Write a model answer
+        id: answer
         shell: bash
         run: bun test/support/ci-answer.js .
 
@@ -44,6 +47,8 @@ jobs:
         uses: ./
         env:
           OPENROUTER_MOCK_RESPONSE_PATH: mock.json
+          # A push to main has no diff of its own. In a pull request, its head is used.
+          PR_HEAD_SHA: ${{ steps.commit.outputs.sha }}
         with:
           mode: generate
           openrouter_api_key: test
@@ -56,6 +61,7 @@ jobs:
       - name: Assert composite action output
         shell: bash
         env:
+          CITED: ${{ steps.answer.outputs.cited }}
           CITATIONS: ${{ steps.action.outputs.citations_found }}
           ARTIFACT: ${{ steps.action.outputs.artifact_name }}
           ARTIFACT_URL: ${{ steps.action.outputs.artifact_url }}
@@ -65,7 +71,7 @@ jobs:
           grep -q '<html lang="pt-BR"' "$REPORT"
           grep -q 'Content-Security-Policy' "$REPORT"
           # The code on the page comes from the commit, not from the model.
-          grep -q '.ci-validation.txt' "$REPORT"
+          grep -qF "$CITED" "$REPORT"
           test "${CITATIONS%/*}" = "${CITATIONS#*/}"
           # Markup from the model shows up as text.
           grep -q '&lt;img src=x onerror=alert(1)&gt;' "$REPORT"
