@@ -57,7 +57,9 @@ The next pull request you open gets a short comment that links to its page.
 
 **Pull requests from forks** do not start on their own, because GitHub does not give them your secrets. Comment `/explain` to get the page for one. The same goes for a pull request with merge conflicts. New commits on a fork do not mark the comment as outdated, so check the commit it names.
 
-**Coming from an older version?** It used `pull_request_target`. Since December 2, 2026, GitHub [blocks that event by default](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) in public repositories, and the workflow stops before any step runs. Replace the file with the one above.
+**Coming from 1.1 or earlier?** Replace your workflow file with the one above. Those versions wrote the page again on every push. Now new commits only mark it as outdated, and `/explain` writes it again, which needs the `issue_comment` event.
+
+**If your file says `pull_request_target`**, replace it too. This README showed that event in November and December 2026, and GitHub now [blocks it by default](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) in public repositories.
 
 ### Providers
 
