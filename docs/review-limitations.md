@@ -47,9 +47,10 @@ The report and the project page were opened in Chrome at five widths from 320 to
 
 [Pull request #22](https://github.com/rafaeltorresng/pr-explainer-action/pull/22) changed a few lines of documentation. It was explained when it was opened, for $0.020, and again after an `/explain` comment, for $0.014. The second run updated the same comment.
 
+[Pull request #23](https://github.com/rafaeltorresng/pr-explainer-action/pull/23) came from a fork. It did not start on its own, as expected. After `/explain` it was explained for $0.016, with all 19 code references found. The workflow checked out `main`, not the fork.
+
 ## Not checked
 
-- **Pull requests from forks.** They follow the same path as `/explain`, but none has been explained on GitHub with this version yet.
 - **The other providers.** Only Featherless and OpenRouter received real requests. OpenAI, Anthropic, xAI and Gemini are tested against recorded response formats.
 - **Large pull requests.** The largest one checked against the code changed about 930 lines. Beyond the size limit, the Action sends part of the diff and says which files were left out.
 - **Screen readers.** The markup was checked, but nobody has listened to it.
