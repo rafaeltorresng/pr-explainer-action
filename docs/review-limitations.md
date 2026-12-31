@@ -45,9 +45,11 @@ The report and the project page were opened in Chrome at five widths from 320 to
 
 [Pull request #21](https://github.com/rafaeltorresng/pr-explainer-action/pull/21) was explained by this version on a GitHub runner, with DeepSeek V4.1 Flash through OpenRouter. It took 3 minutes and 28 seconds and cost $0.129. All 37 code references were found in the diff, the page was uploaded and the comment was posted. The diff was too large to send whole, and one of the four checks was cut off. Nobody has checked every statement on that page.
 
+[Pull request #22](https://github.com/rafaeltorresng/pr-explainer-action/pull/22) changed a few lines of documentation. It was explained when it was opened, for $0.020, and again after an `/explain` comment, for $0.014. The second run updated the same comment.
+
 ## Not checked
 
-- **Every path on GitHub.** `/explain` with this version, and pull requests from forks, have not run there yet.
+- **Pull requests from forks.** They follow the same path as `/explain`, but none has been explained on GitHub with this version yet.
 - **The other providers.** Only Featherless and OpenRouter received real requests. OpenAI, Anthropic, xAI and Gemini are tested against recorded response formats.
 - **Large pull requests.** The largest one checked against the code changed about 930 lines. Beyond the size limit, the Action sends part of the diff and says which files were left out.
 - **Screen readers.** The markup was checked, but nobody has listened to it.
