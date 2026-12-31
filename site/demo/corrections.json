@@ -1,0 +1,19 @@
+{
+  "note": "Sentences in the saved answers that a check found wrong or misleading, and that were corrected by hand. The answers beside this file are what the model wrote. The page says how many were corrected.",
+  "en": [
+    { "at": "brief.change", "value": "The user prompt now carries the PR description between the PR number and the diff; without one it is unchanged.", "problem": "The system prompt changed for every pull request." },
+    { "at": "walkthrough[1].text[1]", "value": "The body is trimmed twice: once in `readEventContext` and again at each interpolation. The second trim only matters to a caller that passes `buildUserPrompt` a body it has not trimmed.", "problem": "No test depends on the second trim." },
+    { "at": "risks[2].what", "value": "The description is silently dropped when the event payload is missing, with nothing to tell that apart from a PR without a body.", "problem": "An unreadable payload is logged." },
+    { "at": "risks[2].when", "value": "`GITHUB_EVENT_PATH` is unset or points to a file that does not exist, while the PR does have a description.", "problem": "An unreadable payload is logged." },
+    { "at": "quiz[3].options[2].why", "value": "The JSON parses fine, so the catch is not reached, and the catch does not rethrow.", "problem": "Other errors reach the catch too." }
+  ],
+  "pt-BR": [
+    { "at": "brief.after", "value": "Com corpo não vazio, entra uma seção de descrição antes do diff; sem corpo, o prompt do usuário sai igual ao de antes.", "problem": "O system prompt mudou para todo PR." },
+    { "at": "background[0]", "value": "O `explain-pr.js` roda como GitHub Action. Ele lê o payload do evento em `GITHUB_EVENT_PATH` (`readEventContext`), obtém o diff, monta duas mensagens, o system prompt (`prompt.en.txt` ou `prompt.pt-BR.txt`) e o user prompt (`buildUserPrompt`), envia para o OpenRouter e renderiza o HTML final. Até esta mudança, o user prompt era só título, número e o diff dentro de um bloco de código.", "problem": "Português." },
+    { "at": "idea.text[0]", "value": "A mudança é uma seção condicional dentro do texto do user prompt. `hasBody` decide; quando ele é falso, `descriptionSection` é string vazia e o user prompt montado é idêntico ao de antes.", "problem": "O system prompt mudou para todo PR." },
+    { "at": "idea.predict.because", "value": "`prTitle` e `prNumber` usam os valores das variáveis de ambiente, mas `prBody` começa como string vazia e só é preenchido dentro do bloco que lê o payload, que não roda nesse caso.", "problem": "As variáveis estão definidas, então os valores padrão não entram." },
+    { "at": "trace.steps[0].note", "value": "O corpo já perde os espaços das pontas na leitura; antes era simplesmente ignorado.", "problem": "Português." },
+    { "at": "trace.steps[2].note", "value": "Quem já chamava a função passa a enviar o campo; ela tolera a ausência.", "problem": "Não há um chamador novo." },
+    { "at": "walkthrough[3].text[0]", "value": "`generateExplanation` desestrutura `prBody` de `readEventContext` e o repassa para `buildUserPrompt`. `buildUserPrompt` também passa a ser exportada, o que permite que os testes novos a chamem diretamente.", "problem": "A função exportada é buildUserPrompt." }
+  ]
+}

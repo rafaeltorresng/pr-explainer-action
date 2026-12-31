@@ -1,226 +1,162 @@
-# PR Explainer AI
+# PR Explainer
 
-> **Understanding is the new bottleneck.**
+A GitHub Action that explains each pull request on one page, so you can understand the change before you approve it.
 
-Pull requests are where software changes hands. Yet reviews often ask engineers to reconstruct intent from fragmented diffs, sparse descriptions, and hidden file dependencies.
+[![The explanation of a pull request: a one-sentence summary, the behaviour before and after, and links to the lines to read first](public/artifact-preview.png)](https://rafaeltorres.dev/pr-explainer-action/report/)
 
-**PR Explainer AI** transforms pull requests into an editorial, standalone technical understanding experience: why the change exists, how the system behaves, which code paths matter, ground-truth evidence separation, and an adaptive interactive quiz and scenario explorer.
+**[Read a real page](https://rafaeltorres.dev/pr-explainer-action/report/)** · [Landing page](https://rafaeltorres.dev/pr-explainer-action/) · [Video of the first version](https://rafaeltorres.dev/projects/pr-explainer/demo.mp4)
 
----
+The page has, in this order:
 
-## Key Features
+1. **The change in one sentence**, how the code behaved before and after, and the lines to read first.
+2. **The idea.** You guess what the new code does with one input, then read why.
+3. **One real value** followed through the old code and the new code, up to where the two part.
+4. **The code**, in the order that explains it, with the words beside the real lines.
+5. **What to check**: places where the description and the code disagree, risks, and questions for the author.
+6. **A quiz** about this change.
 
-- **Multi-Provider AI Architecture**: Direct support for 6 providers — **OpenRouter** (default), **Featherless**, **OpenAI**, **Anthropic** (Claude), **xAI** (Grok), and **Google Gemini** — with full backward compatibility for existing OpenRouter configurations.
-- **Evidence & Trust Separation**: Clearly distinguishes between behavior verified by code/tests, author-stated intent from the PR description, and unverified assumptions or external system unknowns.
-- **Exact-Commit Context Retrieval**: Detects referenced local scripts in added workflow steps and reads them from the analyzed Git commit with `git cat-file`, not from the mutable pull-request workspace. Symlinks, traversal, sensitive paths, binaries, and oversized files are rejected.
-- **Controlled Rendering**: Model output is normalized to plain text and escaped by the renderer. Raw model HTML, scripts, and event-handler attributes are never injected into the report. A nonce-based CSP and self-contained assets replace external CDN dependencies.
-- **Editorial Experience**: Refined editorial aesthetic (Linear / Geist / Primer inspired) with light paper warmth, dark mode support, fluid typography, and zero mandatory external CDN dependencies.
-- **Interactive Scenario Explorer & Adaptive Quiz**: Interactive rule/error evaluation and adaptive quizzes (0 to 5 questions scaled to PR complexity with dynamic score tracking).
-- **Dual Deliverables for Public & Private Repos**:
-  - **In-PR Markdown Comment**: Idempotently updated summary with evidence breakdown, persisting technical clarity directly in the PR thread even when artifacts expire.
-  - **Standalone Interactive HTML Artifact**: Attached to the GitHub Actions run with configurable retention.
-  - **Optional Pages Preparation**: `publish_pages` writes a ready-to-deploy directory under `pr-explains/pr-<number>/` and uploads it as an artifact. The Action does **not** deploy, publish, or infer a public URL. A Pages link is added only when `pages_deployment_url` is explicitly supplied as an already-confirmed `https://` URL.
-- **Safe Lifecycle & `/explain` Trigger**: Generates on `opened`, `reopened`, and `ready_for_review`; marks an existing explanation as outdated on `synchronize`/`edited` without re-running inference; posts a skip notice when the diff exceeds `max_lines`; and supports manual `/explain` requests verified against `write`, `maintain`, or `admin` repository permission.
+Sections with nothing to say are left out. The page is a single HTML file that works offline and makes no network requests. It comes in English and Brazilian Portuguese.
 
----
+## Install
 
-## Quick Start
-
-Use `pull_request_target` for public repositories so the workflow can read the base repository and comment with a write-capable token. The Action reads the PR head only as Git objects; it never checks out or executes pull-request code.
+Save your AI key as a repository secret, then add this file to your default branch as `.github/workflows/explain-pr.yml`:
 
 ```yaml
 name: explain-pr
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   issue_comment:
     types: [created]
 
-concurrency:
-  group: pr-explainer-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   explain:
     if: |
-      github.event_name == 'pull_request_target' ||
-      (github.event_name == 'issue_comment' &&
-       github.event.issue.pull_request &&
-       startsWith(github.event.comment.body, '/explain'))
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/explain'))
     runs-on: ubuntu-latest
+    concurrency:
+      group: explain-${{ github.event.pull_request.number || github.event.issue.number }}
     permissions:
       contents: read
-      pull-requests: write
       issues: write
-
+      pull-requests: write
     steps:
-      # Checks out the trusted base branch. Do NOT check out the PR head here:
-      # pull_request_target has access to secrets and must not run fork code.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
       - uses: rafaeltorresng/pr-explainer-action@v1
         with:
-          openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
-          language: en # or pt-BR
+          ai_provider: openrouter
+          ai_api_key: ${{ secrets.OPENROUTER_API_KEY }}
+          language: en
 ```
 
-> **Security note:** `pull_request_target` workflows run with the base repository's secrets. Never add `ref: ${{ github.event.pull_request.head.sha }}` to the checkout, and never run install/build/test commands from the PR head in this workflow. PR Explainer only reads the diff and referenced blobs through Git; it does not execute repository code.
+The next pull request you open gets a short comment that links to its page.
 
-### Multi-Provider Examples
+**Pull requests from forks** do not start on their own, because GitHub does not give them your secrets. Comment `/explain` to get the page for one. The same goes for a pull request with merge conflicts. New commits on a fork do not mark the comment as outdated, so check the commit it names.
 
-#### OpenAI
-```yaml
-      - uses: rafaeltorresng/pr-explainer-action@v1
-        with:
-          ai_provider: openai
-          ai_api_key: ${{ secrets.OPENAI_API_KEY }}
-          ai_model: gpt-4o-mini
-```
+**Coming from an older version?** It used `pull_request_target`. Since December 2, 2026, GitHub [blocks that event by default](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) in public repositories, and the workflow stops before any step runs. Replace the file with the one above.
 
-#### Anthropic (Claude)
-```yaml
-      - uses: rafaeltorresng/pr-explainer-action@v1
-        with:
-          ai_provider: anthropic
-          ai_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          ai_model: claude-3-5-sonnet-20241022
-```
+### Providers
 
-#### Featherless
-```yaml
-      - uses: rafaeltorresng/pr-explainer-action@v1
-        with:
-          ai_provider: featherless
-          ai_api_key: ${{ secrets.FEATHERLESS_API_KEY }}
-          # Default and recommended for evidence-heavy reviews:
-          ai_model: deepseek-ai/DeepSeek-V4.1-Flash
-```
-
-> **Model note:** `deepseek-ai/DeepSeek-V4.1-Flash` is the default Featherless model. It produced the most faithful explanations in validation, including cases where it contradicted misleading PR descriptions. On OpenRouter, the equivalent identifier is `deepseek/deepseek-v4.1-flash`; availability and pricing are controlled by the provider.
-
-#### Google Gemini
-```yaml
-      - uses: rafaeltorresng/pr-explainer-action@v1
-        with:
-          ai_provider: gemini
-          ai_api_key: ${{ secrets.GEMINI_API_KEY }}
-          ai_model: gemini-1.5-flash
-```
-
-#### xAI (Grok)
-```yaml
-      - uses: rafaeltorresng/pr-explainer-action@v1
-        with:
-          ai_provider: xai
-          ai_api_key: ${{ secrets.XAI_API_KEY }}
-          ai_model: grok-beta
-```
-
----
-
-## Configuration Reference
-
-### Inputs
-
-| Input | Default | Purpose |
-| --- | --- | --- |
-| `ai_provider` | `openrouter` | AI provider (`openrouter`, `featherless`, `openai`, `anthropic`, `xai`, `gemini`). |
-| `ai_api_key` | `""` | Generic API key for the chosen provider. |
-| `ai_model` | `""` | Model identifier override for the chosen provider. |
-| `ai_base_url` | `""` | Custom API base URL override (for self-hosted or proxy gateways). |
-| `openrouter_api_key` | `""` | OpenRouter API key (legacy input, preserved for backward compatibility). |
-| `openrouter_model` | `deepseek/deepseek-v4-flash` | OpenRouter model identifier (legacy input). |
-| `mode` | `auto` | Lifecycle mode: `auto`, `generate`, `outdated`, or `skip`. `auto` resolves pull-request and `/explain` events; `generate` is intended for CI/dry runs and cannot bypass `/explain` authorization. |
-| `language` | `en` | `en` (English) or `pt-BR` (Brazilian Portuguese). |
-| `enable_context_retrieval` | `true` | Retrieve referenced scripts from the analyzed commit. |
-| `max_context_files` | `2` | Maximum number of additional repository files to read. |
-| `max_context_bytes` | `8192` | Maximum total bytes of additional context (8 KB). |
-| `max_lines` | `15000` | Post a skip notice instead of generating when the diff exceeds this number of changed lines. |
-| `max_output_tokens` | `16384` | Maximum completion tokens requested from the provider. The effective value is capped per provider (Anthropic and Gemini: 8192). A response truncated at the cap is retried once before the run fails. |
-| `comment_on_pr` | `true` | Post/update an idempotent Markdown comment on the pull request. |
-| `publish_pages` | `false` | Prepare a local `pages-dist` directory for later publication. Does not deploy. |
-| `pages_output_dir` | `pages-dist` | Directory used when `publish_pages` is enabled. |
-| `pages_deployment_url` | `""` | Optional already-confirmed `https://` URL. Only used to link the PR comment; the Action does not deploy. |
-| `output_file` | `pr-explanation.html` | Generated interactive HTML filename. |
-| `markdown_output_file` | `pr-explanation.md` | Generated Markdown comment filename. |
-| `artifact_name` | `pr-explanation-html` | Artifact name uploaded to GitHub Actions. |
-| `retention_days` | `14` | Days to retain the uploaded artifact. |
-| `base_ref` | `""` | Base ref used for diff comparison (defaults to the target PR branch). |
-| `github_token` | `${{ github.token }}` | GitHub token with permission to comment on the pull request. |
-
-### Outputs
-
-| Output | Description |
+| `ai_provider` | Default model |
 | --- | --- |
-| `lifecycle_mode` | Resolved mode: `generate`, `outdated`, `denied`, or `skip`. |
-| `pr_number` | Pull request number resolved from the event. |
-| `should_run` | Whether generation should run after the diff checks (`true` / `false`). |
-| `lines_changed` | Added plus deleted lines counted from the Git diff. |
-| `commit_sha` | Head commit SHA analyzed. |
-| `provider_used` | Provider that handled the request. |
-| `model_used` | Model identifier used. |
-| `tokens_used` | Total prompt + completion tokens used. |
-| `cost_usd` | Provider-reported cost in USD, when the provider exposes it; empty otherwise. Retries are included when the provider reports them. |
-| `context_files_count` | Number of selective context files inspected. |
-| `artifact_name` | Name of the uploaded artifact. |
-| `markdown_output_file` | File path of the generated Markdown summary. |
-| `pages_output_file` | Path to the prepared Pages `index.html`, when `publish_pages` is enabled. |
+| `openrouter` (default) | `deepseek/deepseek-v4.1-flash` |
+| `anthropic` | `claude-sonnet-5-6` |
+| `openai` | `gpt-6-luna` |
+| `gemini` | `gemini-3.5-flash-lite` |
+| `xai` | `grok-4.3` |
+| `featherless` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 
----
+Set `ai_model` to use another model, or `ai_base_url` for any OpenAI-compatible endpoint. Only Featherless and OpenRouter have been tested with real requests; the others are covered by tests against recorded formats.
 
-## Lifecycle Behavior
+## When it runs
 
-| Event | Resolved mode | Effect |
+| What happens | What the Action does |
+| --- | --- |
+| A pull request from a branch of the repository is opened, reopened or marked ready | Writes the page and comments. |
+| New commits, or a new base branch | Marks the comment as outdated. No AI request. |
+| Someone with write access comments `/explain` | Writes the page again for the latest commit. |
+| Anyone else comments `/explain` | Replies that it needs write access. No AI request. |
+| The diff is above `max_lines`, or has only lockfiles and generated files | Says so in a comment. No AI request. |
+
+There is one comment per pull request, and it is updated in place.
+
+## What to know before using it
+
+- **It can be wrong.** References to lines that do not exist are dropped, and the code on the page is copied from the repository, not written by the model. A second pass then compares the text with the diff and answers the quiz without seeing the marked answers. Questions that come out different are dropped. The text can still be wrong. [How it was tested](docs/review-limitations.md).
+- **It is not a reviewer.** It does not hunt for bugs, comment on lines or approve anything.
+- **Your code goes to the AI provider you choose.** That means the title, the description, the diff and up to six full files. Files that usually hold secrets, such as `.env` and private keys, are left out by name. A secret pasted into ordinary code is not detected.
+- **The page is a workflow artifact.** Opening it needs read access to the repository, and GitHub deletes it after `retention_days`.
+- **It costs what your provider charges.** Each page shows its own tokens and cost.
+
+## Inputs
+
+| Input | Default | |
 | --- | --- | --- |
-| `pull_request_target.opened`, `reopened`, `ready_for_review` | `generate` | Runs inference and comments. |
-| `pull_request_target.synchronize`, `edited` | `outdated` | Prepends an outdated warning to the existing comment. No inference. |
-| `issue_comment.created` with `/explain` from a `write`/`maintain`/`admin` user | `generate` | Runs inference for the current PR head. |
-| `issue_comment.created` with `/explain` from an unauthorized user | `denied` | Posts a permission notice. No inference. |
-| Diff exceeds `max_lines` | `generate` → skip | Posts a skip notice and preserves the last valid explanation. |
-| Unsupported event/action | `skip` | No-op. |
+| `ai_provider` | `openrouter` | One of the providers above. |
+| `ai_api_key` | | Key for that provider. |
+| `ai_model` | | Model to use instead of the provider's default. |
+| `ai_base_url` | | Base URL of an OpenAI-compatible endpoint. |
+| `language` | `en` | `en` or `pt-BR`. |
+| `fact_check` | `true` | Check the draft in a second pass. Sends about four more requests and roughly doubles the cost. |
+| `comment_on_pr` | `true` | Post and update the comment. |
+| `max_lines` | `15000` | Largest diff to explain, in added plus deleted lines. |
+| `enable_context_retrieval` | `true` | Also send full versions of the most changed files, and scripts a changed workflow runs. |
+| `max_context_files` | `6` | How many of those files to send. |
+| `max_context_bytes` | `49152` | Their total size. |
+| `max_output_tokens` | `32768` | Limit per request, reasoning included. |
+| `output_file` | `pr-explanation.html` | Name of the page. |
+| `markdown_output_file` | `pr-explanation.md` | Name of the comment file. |
+| `artifact_name` | `pr-explanation-html` | Setting it uploads the page as a zip with this name. Otherwise the HTML is uploaded as it is and the artifact has the name of the file. |
+| `zip_artifact` | `false` | Upload a zip without choosing a name. |
+| `retention_days` | `14` | How long GitHub keeps the page. |
+| `mode` | `auto` | `auto` follows the event. `generate`, `outdated` and `skip` force one behaviour, for CI. |
+| `base_ref` | | Base branch for the diff outside pull request events. |
+| `github_token` | `${{ github.token }}` | Token used to comment. |
+| `publish_pages` | `false` | Also prepare a folder for GitHub Pages. The Action does not deploy it. |
+| `pages_output_dir` | `pages-dist` | That folder. |
+| `pages_deployment_url` | | An `https` address where you publish the page. The comment links there instead of to the artifact. |
+| `openrouter_api_key` | | Same as `ai_api_key` with OpenRouter. Kept for older workflows. |
+| `openrouter_model` | | Same as `ai_model` with OpenRouter. Kept for older workflows. |
 
----
+## Outputs
 
-## Architecture & Trust Model
+| Output | |
+| --- | --- |
+| `artifact_url` | Link to the page. |
+| `artifact_name` | Name of the artifact. |
+| `citations_found` | Code references that exist in the commit, out of those the model gave, such as `24/25`. |
+| `cost_usd` | Cost in USD, when the provider reports it. |
+| `tokens_used` | Tokens across all requests. |
+| `provider_used`, `model_used` | What wrote the page. |
+| `lifecycle_mode` | `generate`, `outdated`, `denied` or `skip`. |
+| `should_run` | `false` when the diff was too large or had nothing to explain. |
+| `lines_changed` | Added plus deleted lines. |
+| `pr_number`, `commit_sha` | What was explained. |
+| `context_files_count` | Full files sent along with the diff. |
+| `markdown_output_file`, `pages_output_file` | Paths of the other files written. |
 
-```mermaid
-flowchart TD
-    A["Pull Request Event / /explain"] --> B["Lifecycle Resolution & Permission Check"]
-    B -->|outdated / denied / skip| S["Update Comment or No-op"]
-    B -->|generate| C["Git Diff & Numstat Check"]
-    C -->|lines > max_lines| S
-    C -->|lines <= max_lines| D["Exact-Commit Context Retrieval"]
-    D --> E["Prompt Assembly (Diff + Intent + Context)"]
-    E --> F["AI Provider Gateway"]
-    F -->|JSON Response| G["Semantic Parser & Plain-Text Normalization"]
-    G --> H["Deliverables: Markdown Comment + HTML Report"]
-    H --> I["Artifact Upload (14 days)"]
-    H --> J["Idempotent PR Comment Update"]
-    H --> K["Optional Pages Directory Preparation"]
-```
+## Where the idea comes from
 
-1. **Untrusted Data Boundary**: Diff content, author descriptions, and model output are untrusted. Model HTML is converted to plain text, and every rendered field is escaped. Reports use a nonce-based CSP, `default-src 'none'`, and no external scripts, styles, or fonts.
-2. **Context Safety**: Referenced files are resolved from the exact analyzed commit with `git cat-file`. Path traversal, absolute paths, symlinks, submodules, binary blobs, sensitive filenames, and files above the context budget are rejected. The mutable workspace is used only when no commit SHA is available.
-3. **Comment Safety**: Markdown control characters, mentions, URLs, and link syntax from model text are neutralized before posting. The explanation and skip/denied status notices use separate markers, so a notice never overwrites a valid explanation; an update is applied only to a comment authored by the authenticated token owner (or, when the identity cannot be resolved, a bot-authored comment). A marker inside a third-party comment cannot hijack the update path.
-4. **Resilience**: Transient AI-provider errors (429, 500, 502, 503, 504) are retried with exponential backoff and jitter, respecting `Retry-After`. Permanent errors (400, 401, 403, 404) fail fast. Output is capped per provider; a `finish_reason: length` response is retried once at the configured limit before the run fails with an explicit truncation error.
+Inspired by Geoffrey Litt's talk and essay ["Understanding is the new bottleneck"](https://geoffreylitt.com/2026/07/02/understanding-is-the-new-bottleneck) (July 2026) and his `explain-diff` skill, which introduced the background, intuition, code and quiz structure used here. This is an independent project, not affiliated with or endorsed by Geoffrey Litt or Notion.
 
----
+## Development
 
-## Local Verification
-
-The repository includes unit, contract, mock-provider, and Action-lifecycle tests:
+It needs [Bun](https://bun.sh) and has no dependencies.
 
 ```bash
 bun test
 ```
 
-The suite exercises the real parser, renderer, context retriever, GitHub client, and `runAction` lifecycle paths. Provider responses are fixed fixtures, so these tests validate the pipeline and rendering, **not** whether a real model would produce correct content for an unseen PR. See [`docs/review-limitations.md`](docs/review-limitations.md) for the validation boundaries and the remaining known risks.
+```bash
+bun site/build.js
+```
 
----
+The second command builds the landing page into `site/dist`, with an example report made by the same code the Action runs.
 
 ## License
 
-MIT © Rafael Torres
+MIT © Rafael Torres. The fonts in the page, EB Garamond and Geist, use the [SIL Open Font License](src/render/assets/fonts).

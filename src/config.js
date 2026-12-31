@@ -1,11 +1,15 @@
+// `pricing` is the list price in USD per million tokens (input, output), checked
+// on 2026-12-31. It is used only for the listed model, and only when the
+// provider does not report the cost itself. The report marks it as an estimate.
 const PROVIDERS = {
   openrouter: {
     id: 'openrouter',
     name: 'OpenRouter',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'deepseek/deepseek-v4-flash',
+    defaultModel: 'deepseek/deepseek-v4.1-flash',
     apiType: 'chat_completions',
-    maxOutputTokensLimit: 16384
+    maxOutputTokensLimit: 32768,
+    pricing: { 'deepseek/deepseek-v4.1-flash': [0.05, 0.24], 'deepseek/deepseek-v4-flash': [0.09, 0.18] }
   },
   featherless: {
     id: 'featherless',
@@ -13,49 +17,56 @@ const PROVIDERS = {
     defaultBaseUrl: 'https://api.featherless.ai/v1',
     defaultModel: 'deepseek-ai/DeepSeek-V4.1-Flash',
     apiType: 'chat_completions',
-    maxOutputTokensLimit: 16384
+    maxOutputTokensLimit: 32768,
+    pricing: { 'deepseek-ai/DeepSeek-V4.1-Flash': [0.3, 1.2] }
   },
   openai: {
     id: 'openai',
     name: 'OpenAI',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
+    defaultModel: 'gpt-6-luna',
     apiType: 'chat_completions',
-    maxOutputTokensLimit: 16384
+    temperature: null,
+    outputLimitField: 'max_completion_tokens',
+    maxOutputTokensLimit: 65536,
+    pricing: { 'gpt-6-luna': [0.1, 0.5] }
   },
   anthropic: {
     id: 'anthropic',
     name: 'Anthropic',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-3-5-sonnet-20241022',
+    defaultModel: 'claude-sonnet-5-6',
     apiType: 'anthropic_messages',
-    maxOutputTokensLimit: 8192
+    maxOutputTokensLimit: 65536,
+    pricing: { 'claude-sonnet-5-6': [2, 10] }
   },
   xai: {
     id: 'xai',
     name: 'xAI',
     defaultBaseUrl: 'https://api.x.ai/v1',
-    defaultModel: 'grok-beta',
+    defaultModel: 'grok-4.3',
     apiType: 'chat_completions',
-    maxOutputTokensLimit: 16384
+    outputLimitField: 'max_completion_tokens',
+    maxOutputTokensLimit: 65536,
+    pricing: { 'grok-4.3': [1.25, 2.5] }
   },
   gemini: {
     id: 'gemini',
     name: 'Google Gemini',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-1.5-flash',
+    defaultModel: 'gemini-3.5-flash-lite',
     apiType: 'chat_completions',
-    maxOutputTokensLimit: 8192
+    temperature: null,
+    maxOutputTokensLimit: 65536,
+    pricing: { 'gemini-3.5-flash-lite': [0.3, 2.5] }
   }
 };
 
 const DEFAULT_PROVIDER = 'openrouter';
 const DEFAULT_LANGUAGE = 'en';
-const DEFAULT_MAX_LINES = 15000;
-const DEFAULT_MAX_CONTEXT_FILES = 2;
-const DEFAULT_MAX_CONTEXT_BYTES = 8192; // 8 KB
-const DEFAULT_MAX_OUTPUT_TOKENS = 16384;
-const DEFAULT_RETENTION_DAYS = 14;
+const DEFAULT_MAX_CONTEXT_FILES = 6;
+const DEFAULT_MAX_CONTEXT_BYTES = 49152; // 48 KB
+const DEFAULT_MAX_OUTPUT_TOKENS = 32768;
 
 function normalizeProviderName(raw) {
   if (!raw) return DEFAULT_PROVIDER;
@@ -111,7 +122,7 @@ function resolveConfig(env = process.env, overrides = {}) {
   // Model resolution
   let model = overrides.model || env.INPUT_AI_MODEL || env.AI_MODEL;
   if (!model && providerKey === 'openrouter') {
-    model = overrides.openrouterModel || env.INPUT_OPENROUTER_MODEL || env.OPENROUTER_MODEL;
+    model = env.INPUT_OPENROUTER_MODEL || env.OPENROUTER_MODEL;
   }
   if (!model) {
     model = providerMeta.defaultModel;
@@ -120,7 +131,7 @@ function resolveConfig(env = process.env, overrides = {}) {
   // Base URL resolution
   let apiBaseUrl = overrides.apiBaseUrl || env.INPUT_AI_BASE_URL || env.AI_BASE_URL;
   if (!apiBaseUrl && providerKey === 'openrouter') {
-    apiBaseUrl = overrides.openrouterApiBaseUrl || env.INPUT_OPENROUTER_API_BASE_URL || env.OPENROUTER_API_BASE_URL;
+    apiBaseUrl = env.INPUT_OPENROUTER_API_BASE_URL || env.OPENROUTER_API_BASE_URL;
   }
   if (!apiBaseUrl) {
     apiBaseUrl = providerMeta.defaultBaseUrl;
@@ -142,10 +153,6 @@ function resolveConfig(env = process.env, overrides = {}) {
     overrides.maxContextBytes || env.INPUT_MAX_CONTEXT_BYTES || env.MAX_CONTEXT_BYTES,
     DEFAULT_MAX_CONTEXT_BYTES
   );
-  const maxLines = positiveNumber(
-    overrides.maxLines || env.INPUT_MAX_LINES || env.MAX_LINES,
-    DEFAULT_MAX_LINES
-  );
   const maxOutputTokens = positiveNumber(
     overrides.maxOutputTokens || env.INPUT_MAX_OUTPUT_TOKENS || env.MAX_OUTPUT_TOKENS,
     DEFAULT_MAX_OUTPUT_TOKENS
@@ -153,6 +160,11 @@ function resolveConfig(env = process.env, overrides = {}) {
   const maxOutputTokensLimit = positiveNumber(
     providerMeta.maxOutputTokensLimit,
     DEFAULT_MAX_OUTPUT_TOKENS
+  );
+
+  const factCheck = parseBoolean(
+    overrides.factCheck !== undefined ? overrides.factCheck : (env.INPUT_FACT_CHECK || env.FACT_CHECK || 'true'),
+    true
   );
 
   // Pages publication is opt-in and only prepares a directory. A URL is never
@@ -173,25 +185,30 @@ function resolveConfig(env = process.env, overrides = {}) {
     enableContext,
     maxContextFiles: Math.max(1, Math.floor(maxContextFiles)),
     maxContextBytes: Math.max(512, Math.floor(maxContextBytes)),
-    maxLines: Math.max(1, Math.floor(maxLines)),
     maxOutputTokens: Math.max(256, Math.min(Math.floor(maxOutputTokens), Math.floor(maxOutputTokensLimit))),
+    factCheck,
     publishPages,
     pagesOutputDir: overrides.pagesOutputDir || env.PAGES_OUTPUT_DIR || 'pages-dist',
-    pagesDeploymentUrl: overrides.pagesDeploymentUrl || env.PAGES_DEPLOYMENT_URL || '',
-    githubToken: env.GITHUB_TOKEN || env.INPUT_GITHUB_TOKEN || '',
-    retentionDays: positiveNumber(env.INPUT_RETENTION_DAYS, DEFAULT_RETENTION_DAYS)
+    pagesDeploymentUrl: overrides.pagesDeploymentUrl || env.PAGES_DEPLOYMENT_URL || ''
   };
+}
+
+/** What the provider reported, else a list-price estimate, else null. */
+function resolveCost({ providerMeta, model, usage, nativeCost }) {
+  if (nativeCost !== null && nativeCost !== undefined) return { usd: Number(nativeCost), estimated: false };
+  const rates = providerMeta.pricing && providerMeta.pricing[model];
+  if (!rates || !usage.total_tokens) return null;
+  return { usd: (usage.prompt_tokens * rates[0] + usage.completion_tokens * rates[1]) / 1e6, estimated: true };
 }
 
 module.exports = {
   PROVIDERS,
   DEFAULT_PROVIDER,
   DEFAULT_LANGUAGE,
-  DEFAULT_MAX_LINES,
   DEFAULT_MAX_CONTEXT_FILES,
   DEFAULT_MAX_CONTEXT_BYTES,
   DEFAULT_MAX_OUTPUT_TOKENS,
-  DEFAULT_RETENTION_DAYS,
   normalizeProviderName,
-  resolveConfig
+  resolveConfig,
+  resolveCost
 };

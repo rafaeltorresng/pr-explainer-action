@@ -1,0 +1,193 @@
+diff --git a/explain-pr.js b/explain-pr.js
+index 21234f8..e9cd6d7 100644
+--- a/explain-pr.js
++++ b/explain-pr.js
+@@ -46,6 +46,7 @@ function normalizeLanguage(input) {
+ function readEventContext() {
+   let prTitle = process.env.PR_TITLE || 'Code Changes';
+   let prNumber = process.env.PR_NUMBER || '0';
++  let prBody = '';
+ 
+   const eventPath = process.env.GITHUB_EVENT_PATH;
+   if (eventPath && existsSync(eventPath)) {
+@@ -54,13 +55,14 @@ function readEventContext() {
+       if (eventData.pull_request) {
+         prTitle = eventData.pull_request.title || prTitle;
+         prNumber = String(eventData.pull_request.number || prNumber);
++        prBody = (eventData.pull_request.body || '').trim();
+       }
+     } catch (error) {
+       console.error('Failed to read the GitHub event payload:', error);
+     }
+   }
+ 
+-  return { prTitle, prNumber };
++  return { prTitle, prNumber, prBody };
+ }
+ 
+ function getDiffContent(diffFilePath) {
+@@ -247,10 +249,16 @@ function getGenerationDate(language) {
+   });
+ }
+ 
+-function buildUserPrompt({ language, prTitle, prNumber, cappedDiff }) {
++function buildUserPrompt({ language, prTitle, prNumber, prBody, cappedDiff }) {
++  const hasBody = Boolean(prBody && prBody.trim().length > 0);
++
+   if (language === 'pt-BR') {
++    const descriptionSection = hasBody
++      ? `\n\nEsta é a descrição do Pull Request:\n"""\n${prBody.trim()}\n"""`
++      : '';
++
+     return `Este é o título do Pull Request: "${prTitle}"
+-Número do PR: ${prNumber}
++Número do PR: ${prNumber}${descriptionSection}
+ 
+ Este é o git diff a ser analisado:
+ \`\`\`diff
+@@ -258,8 +266,12 @@ ${cappedDiff}
+ \`\`\``;
+   }
+ 
++  const descriptionSection = hasBody
++    ? `\n\nHere is the Pull Request description:\n"""\n${prBody.trim()}\n"""`
++    : '';
++
+   return `Here is the Pull Request title: "${prTitle}"
+-PR number: ${prNumber}
++PR number: ${prNumber}${descriptionSection}
+ 
+ Here is the git diff to analyze:
+ \`\`\`diff
+@@ -545,7 +557,7 @@ async function generateExplanation({
+   }
+ 
+   const language = normalizeLanguage(languageInput);
+-  const { prTitle, prNumber } = readEventContext();
++  const { prTitle, prNumber, prBody } = readEventContext();
+   const diffContent = getDiffContent(diffFilePath);
+ 
+   if (diffContent.length === 0) {
+@@ -558,7 +570,7 @@ async function generateExplanation({
+   let htmlTemplate = readFileSync(templatePath, 'utf8');
+   const systemInstruction = getPrompt(language);
+   const cappedDiff = diffContent.substring(0, 40000);
+-  const userPrompt = buildUserPrompt({ language, prTitle, prNumber, cappedDiff });
++  const userPrompt = buildUserPrompt({ language, prTitle, prNumber, prBody, cappedDiff });
+ 
+   console.log(`Starting OpenRouter request (${modelName}) with language ${language}...`);
+ 
+@@ -683,6 +695,7 @@ module.exports = {
+   FETCH_TIMEOUT_MS,
+   LANGUAGE_CONFIG,
+   buildTargetCorrectIndexes,
++  buildUserPrompt,
+   generateExplanation,
+   getPrompt,
+   normalizeLanguage,
+diff --git a/explain-pr.test.js b/explain-pr.test.js
+index fb2f32c..0e8f9ed 100644
+--- a/explain-pr.test.js
++++ b/explain-pr.test.js
+@@ -6,6 +6,7 @@ const { describe, expect, test } = require('bun:test');
+ const {
+   DEFAULT_MODEL_NAME,
+   FETCH_TIMEOUT_MS,
++  buildUserPrompt,
+   generateExplanation,
+   getPrompt,
+   normalizeLanguage,
+@@ -46,6 +47,67 @@ describe('language configuration', () => {
+   });
+ });
+ 
++describe('user prompt construction', () => {
++  test('includes the PR description section when a body is present (en)', () => {
++    const prompt = buildUserPrompt({
++      language: 'en',
++      prTitle: 'Add caching layer',
++      prNumber: '42',
++      prBody: 'This PR introduces an LRU cache to cut repeated DB calls.',
++      cappedDiff: 'diff --git a/x b/x'
++    });
++
++    expect(prompt).toContain('Here is the Pull Request description:');
++    expect(prompt).toContain('This PR introduces an LRU cache to cut repeated DB calls.');
++    expect(prompt.indexOf('description')).toBeLessThan(prompt.indexOf('diff --git'));
++  });
++
++  test('includes the PR description section when a body is present (pt-BR)', () => {
++    const prompt = buildUserPrompt({
++      language: 'pt-BR',
++      prTitle: 'Adiciona camada de cache',
++      prNumber: '42',
++      prBody: 'Este PR introduz um cache LRU para reduzir chamadas repetidas ao banco.',
++      cappedDiff: 'diff --git a/x b/x'
++    });
++
++    expect(prompt).toContain('Esta é a descrição do Pull Request:');
++    expect(prompt).toContain('Este PR introduz um cache LRU para reduzir chamadas repetidas ao banco.');
++  });
++
++  test('omits the description section entirely when the PR has no body', () => {
++    const englishPrompt = buildUserPrompt({
++      language: 'en',
++      prTitle: 'Add caching layer',
++      prNumber: '42',
++      prBody: '',
++      cappedDiff: 'diff --git a/x b/x'
++    });
++    const portuguesePrompt = buildUserPrompt({
++      language: 'pt-BR',
++      prTitle: 'Adiciona camada de cache',
++      prNumber: '42',
++      prBody: undefined,
++      cappedDiff: 'diff --git a/x b/x'
++    });
++
++    expect(englishPrompt).not.toContain('Pull Request description');
++    expect(portuguesePrompt).not.toContain('descrição do Pull Request');
++  });
++
++  test('omits the description section when the PR body is only whitespace', () => {
++    const prompt = buildUserPrompt({
++      language: 'en',
++      prTitle: 'Add caching layer',
++      prNumber: '42',
++      prBody: '   \n\t  ',
++      cappedDiff: 'diff --git a/x b/x'
++    });
++
++    expect(prompt).not.toContain('Pull Request description');
++  });
++});
++
+ describe('quiz normalization', () => {
+   test('redistributes correct answers away from a fixed position while keeping explanations aligned', () => {
+     const sourceQuiz = Array.from({ length: 5 }, (_, index) => ({
+diff --git a/prompt.en.txt b/prompt.en.txt
+index b0ec837..880937f 100644
+--- a/prompt.en.txt
++++ b/prompt.en.txt
+@@ -34,7 +34,7 @@ Critical rules:
+ - REQUIRED LANGUAGE: All generated content must be written strictly in English.
+ - The response MUST be valid JSON. Do not wrap it in Markdown code fences.
+ - Do not use emojis anywhere.
+-- SOURCE OF TRUTH: You only receive the PR title, PR number, and git diff. Do not invent files, APIs, config, or runtime behavior that are not evidenced or strongly implied by the diff. When inferring prior system behavior, say what the diff supports and keep speculation clearly marked as inference.
++- SOURCE OF TRUTH: You only receive the PR title, PR number, git diff, and — when the author wrote one — the PR description. Treat the PR description as author-stated intent, not verified fact: prefer what the diff evidences over what the description claims when the two disagree, and note the discrepancy briefly rather than silently trusting either one. Do not invent files, APIs, config, or runtime behavior that are not evidenced or strongly implied by the diff. When inferring prior system behavior, say what the diff supports and keep speculation clearly marked as inference.
+ - CALLOUTS: Use `<div class="callout">...</div>` for key concepts, definitions, or important edge cases.
+ - BACKGROUND BREVITY: The background section is framing only. Cap it at roughly 150-250 words. If a sentence could appear in a generic README for the whole project, delete it.
+ - DEPTH WHERE IT MATTERS: Go deep on transactions, concurrency, database states, error handling, or UI behavior in intuition, diagrams, and codeWalkthrough when relevant to the diff — not by expanding background into a system lecture.
+diff --git a/prompt.pt-BR.txt b/prompt.pt-BR.txt
+index 06e6c62..eeb4046 100644
+--- a/prompt.pt-BR.txt
++++ b/prompt.pt-BR.txt
+@@ -34,7 +34,7 @@ Regras críticas:
+ - IDIOMA OBRIGATÓRIO: Todo o conteúdo gerado deve ser escrito estritamente em português do Brasil.
+ - A resposta DEVE ser um JSON válido. Não envolva a resposta em blocos Markdown.
+ - Não use emojis em nenhum lugar.
+-- FONTE DA VERDADE: Você recebe apenas o título do PR, o número do PR e o git diff. Não invente arquivos, APIs, configuração ou comportamento em runtime que não estejam evidenciados ou fortemente implicados pelo diff. Ao inferir o comportamento prévio do sistema, diga o que o diff sustenta e marque especulação claramente como inferência.
++- FONTE DA VERDADE: Você recebe o título do PR, o número do PR, o git diff e — quando o autor escreveu uma — a descrição do PR. Trate a descrição como a intenção declarada pelo autor, não como fato verificado: prefira o que o diff evidencia sobre o que a descrição afirma quando os dois divergirem, e aponte brevemente a divergência em vez de confiar silenciosamente em um dos dois. Não invente arquivos, APIs, configuração ou comportamento em runtime que não estejam evidenciados ou fortemente implicados pelo diff. Ao inferir o comportamento prévio do sistema, diga o que o diff sustenta e marque especulação claramente como inferência.
+ - CALLOUTS: Use `<div class="callout">...</div>` para conceitos-chave, definições ou casos de borda (edge cases) importantes.
+ - BREVIDADE DO CONTEXTO: A seção de background é só enquadramento. Limite a cerca de 150-250 palavras. Se uma frase poderia aparecer num README genérico do projeto inteiro, apague-a.
+ - PROFUNDIDADE ONDE IMPORTA: Aprofunde em transações, concorrência, estados de banco de dados, tratamento de erros ou comportamento de UI na intuição, nos diagramas e no codeWalkthrough quando for relevante para o diff — não expandindo o background numa aula sobre o sistema.

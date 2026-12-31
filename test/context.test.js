@@ -3,11 +3,12 @@ const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
+const { parseDiff } = require('../src/diff/parse-diff');
 const {
   isSensitivePath,
   isBinaryBuffer,
   extractScriptReferencesFromDiff,
-  inspectDiff,
+  listChangedFiles,
   retrieveSelectiveContext
 } = require('../src/context/retrieve-context');
 
@@ -254,18 +255,11 @@ index 111..222 100644
   });
 });
 
-describe('diff inspection & truncation', () => {
-  test('inspectDiff records changed files and marks truncation cleanly', () => {
-    const lines = [];
-    for (let i = 0; i < 500; i++) {
-      lines.push(`diff --git a/file_${i}.ts b/file_${i}.ts\nindex 1..2\n--- a/file_${i}.ts\n+++ b/file_${i}.ts\n@@ -1,1 +1,2 @@\n+line ${i}\n`);
-    }
-    const hugeDiff = lines.join('\n');
-
-    const meta = inspectDiff(hugeDiff, 2000);
-    expect(meta.isTruncated).toBe(true);
-    expect(meta.totalChars).toBeGreaterThan(2000);
-    expect(meta.cappedChars).toBeLessThanOrEqual(2000);
-    expect(meta.omittedFiles.length).toBeGreaterThan(0);
+describe('full versions of changed files', () => {
+  test('come from the parsed diff, most changed first, without generated or deleted files', () => {
+    const patch = (path, count) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,${count + 1} @@\n line\n${'+x\n'.repeat(count)}`;
+    const gone = 'diff --git a/gone.js b/gone.js\ndeleted file mode 100644\n--- a/gone.js\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-x\n';
+    const listed = listChangedFiles(parseDiff(patch('small.js', 1) + patch('bun.lock', 50) + patch('big.js', 9) + gone));
+    expect(listed.map((entry) => entry.path ?? entry)).toEqual(['big.js', 'small.js']);
   });
 });

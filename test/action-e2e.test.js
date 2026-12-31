@@ -112,9 +112,6 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
     expect(result.mode).toBe('generate');
     const outputs = parseOutputs(outputPath);
     expect(outputs.mode).toBe('generate');
-    expect(outputs.should_generate).toBe('true');
-    expect(outputs.should_mark_outdated).toBe('false');
-    expect(outputs.permission_denied).toBe('false');
     expect(outputs.pr_number).toBe('17');
     expect(outputs.head_sha).toBe('abcdef1234567890');
     expect(outputs.context_file).toBe(contextPath);
@@ -159,7 +156,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
         'context-file': contextPath
       }, env);
       expect(resolved.mode).toBe('outdated');
-      expect(parseOutputs(outputPath).should_mark_outdated).toBe('true');
+      expect(parseOutputs(outputPath).mode).toBe('outdated');
 
       const result = await runAction('outdated', { 'context-file': contextPath }, env);
       expect(result.marked).toBe(true);
@@ -168,7 +165,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
       expect(patch).toBeDefined();
       expect(patch.headers.authorization).toBe('Bearer test-token');
       expect(patch.headers['x-github-api-version']).toBe('2022-11-28');
-      expect(patch.body.body).toContain('[!WARNING]');
+      expect(patch.body.body).toContain('[!NOTE]');
       expect(patch.body.body).toContain('abcdef1');
       expect(patch.body.body).toContain('Previous analysis');
     } finally {
@@ -207,7 +204,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
         'context-file': contextPath
       }, env);
       expect(resolved.mode).toBe('denied');
-      expect(parseOutputs(outputPath).permission_denied).toBe('true');
+      expect(parseOutputs(outputPath).mode).toBe('denied');
 
       const result = await runAction('denied', { 'context-file': contextPath }, env);
       expect(result.action).toBe('created');
@@ -215,7 +212,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
 
       const created = mock.requests.find((request) => request.method === 'POST');
       expect(created.body.body).toContain(DENIED_MARKER);
-      expect(created.body.body).toContain('Only users with write, maintain, or admin permission');
+      expect(created.body.body).toContain('Only people with write access');
     } finally {
       await mock.close();
     }
@@ -259,7 +256,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
       expect(result.mode).toBe('generate');
       expect(result.requestedBy).toBe('maintainer');
       expect(result.headSha).toBe('fedcba0987654321');
-      expect(parseOutputs(outputPath).should_generate).toBe('true');
+      expect(parseOutputs(outputPath).mode).toBe('generate');
       expect(mock.requests.map((request) => request.url)).toEqual([
         '/repos/acme/project/collaborators/maintainer/permission',
         '/repos/acme/project/pulls/17'
@@ -322,15 +319,28 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
     }
   });
 
+  test('only lockfiles, generated files or secrets are not worth a model call', async () => {
+    const { dir } = eventFile({});
+    const explainable = (path) => {
+      const patch = join(dir, 'pr.patch');
+      writeFileSync(patch, path ? `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n` : '');
+      return runAction('explainable', { 'diff-file': patch }, {});
+    };
+    expect(await explainable('')).toBe(false);
+    expect(await explainable('package-lock.json')).toBe(false);
+    expect(await explainable('.env')).toBe(false);
+    expect(await explainable('src/app.js')).toBe(true);
+  });
+
   test('skip notice distinguishes an empty diff from an oversized diff', () => {
     const emptyEn = buildSkipBody({ language: 'en', diffEmpty: true });
     expect(emptyEn).toContain(SKIP_MARKER);
-    expect(emptyEn).toContain('no code changes to analyze');
-    expect(emptyEn).not.toContain('exceeds the limit');
+    expect(emptyEn).toContain('nothing to explain');
+    expect(emptyEn).not.toContain('more than the limit');
 
     const emptyPt = buildSkipBody({ language: 'pt-BR', diffEmpty: true });
-    expect(emptyPt).toContain('não contém alterações de código');
-    expect(emptyPt).not.toContain('excedem o limite');
+    expect(emptyPt).toContain('não tem o que explicar');
+    expect(emptyPt).not.toContain('acima do limite');
   });
 
   test('skip command posts a skip notice with its own marker', async () => {
@@ -364,7 +374,7 @@ describe('runAction end-to-end with a mocked GitHub API', () => {
 
       const created = mock.requests.find((request) => request.method === 'POST');
       expect(created.body.body).toContain(SKIP_MARKER);
-      expect(created.body.body).toContain('20000 changed lines exceeds the limit of 15000');
+      expect(created.body.body).toContain('changes 20000 lines, more than the limit of 15000');
     } finally {
       await mock.close();
     }

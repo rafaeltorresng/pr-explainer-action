@@ -2,6 +2,10 @@ const { readFileSync, lstatSync, statSync, realpathSync } = require('node:fs');
 const { resolve, relative, isAbsolute } = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { DEFAULT_MAX_CONTEXT_BYTES, DEFAULT_MAX_CONTEXT_FILES } = require('../config');
+const { parseDiff } = require('../diff/parse-diff');
+const { isGeneratedPath } = require('../diff/select-diff');
+
 const SENSITIVE_PATTERNS = [
   /^\.env/i,
   /(?:^|\/)\.env(?:\.|$)/i,
@@ -98,57 +102,17 @@ function extractScriptReferencesFromDiff(diffText) {
   return Array.from(scriptPaths);
 }
 
-function inspectDiff(diffText, maxDiffChars = 40000) {
-  const filesChanged = [];
-  const text = String(diffText || '');
-  const lines = text.split(/\r?\n/);
-
-  for (const line of lines) {
-    if (line.startsWith('diff --git a/')) {
-      const match = line.match(/diff --git a\/(.+?) b\/(.+)/);
-      if (match) {
-        filesChanged.push(match[2]);
-      }
-    }
-  }
-
-  const totalChars = text.length;
-  let isTruncated = false;
-  let cappedDiff = text;
-  let omittedFiles = [];
-
-  if (totalChars > maxDiffChars) {
-    isTruncated = true;
-    const cutCandidate = text.lastIndexOf('\ndiff --git ', maxDiffChars);
-    if (cutCandidate > maxDiffChars / 2) {
-      cappedDiff = text.substring(0, cutCandidate);
-    } else {
-      const hunkCandidate = text.lastIndexOf('\n@@ ', maxDiffChars);
-      if (hunkCandidate > maxDiffChars / 2) {
-        cappedDiff = text.substring(0, hunkCandidate);
-      } else {
-        cappedDiff = text.substring(0, maxDiffChars);
-      }
-    }
-
-    const analyzedFiles = [];
-    for (const line of cappedDiff.split(/\r?\n/)) {
-      if (line.startsWith('diff --git a/')) {
-        const match = line.match(/diff --git a\/(.+?) b\/(.+)/);
-        if (match) analyzedFiles.push(match[2]);
-      }
-    }
-    omittedFiles = filesChanged.filter((file) => !analyzedFiles.includes(file));
-  }
-
-  return {
-    totalChars,
-    cappedChars: cappedDiff.length,
-    isTruncated,
-    cappedDiff,
-    filesChanged,
-    omittedFiles
-  };
+/**
+ * The current version of each changed file, largest change first. A hunk shows
+ * three lines around an edit; the explanation usually needs the rest of the
+ * function. New files are skipped because the diff already holds all of them.
+ */
+function listChangedFiles(files) {
+  return files
+    .filter((file) => !file.binary && (file.status === 'modified' || file.status === 'renamed'))
+    .filter((file) => !isGeneratedPath(file.path))
+    .sort((a, b) => (b.additions + b.deletions) - (a.additions + a.deletions))
+    .map((file) => file.path);
 }
 
 function runGit(repoRoot, args) {
@@ -289,21 +253,19 @@ function readFromWorkspace({ repoRoot, candidatePath, maxBytes }) {
 
 function retrieveSelectiveContext({
   diffText,
+  files = parseDiff(diffText),
   repoRoot = process.cwd(),
   commitSha = null,
   enableContext = true,
-  maxContextFiles = 2,
-  maxContextBytes = 8192
+  maxContextFiles = DEFAULT_MAX_CONTEXT_FILES,
+  maxContextBytes = DEFAULT_MAX_CONTEXT_BYTES
 }) {
-  const diffMeta = inspectDiff(diffText);
-
   if (!enableContext) {
     return {
       enabled: false,
       snapshot: { mode: 'disabled', commitSha: null },
       retrievedFiles: [],
-      skippedFiles: [],
-      diffMeta
+      skippedFiles: []
     };
   }
 
@@ -325,17 +287,17 @@ function retrieveSelectiveContext({
       enabled: true,
       snapshot: { mode: 'unavailable', commitSha: String(commitSha) },
       retrievedFiles: [],
-      skippedFiles: [{ path: '(all)', reason: snapshotUnavailableReason }],
-      diffMeta
+      skippedFiles: [{ path: '(all)', reason: snapshotUnavailableReason }]
     };
   }
 
-  const scriptCandidates = extractScriptReferencesFromDiff(diffText);
+  const scripts = extractScriptReferencesFromDiff(diffText);
+  const candidates = [...new Set([...scripts, ...listChangedFiles(files)])];
   const retrievedFiles = [];
   const skippedFiles = [];
   let totalBytesRead = 0;
 
-  for (const candidatePath of scriptCandidates) {
+  for (const candidatePath of candidates) {
     if (retrievedFiles.length >= maxContextFiles) {
       skippedFiles.push({ path: candidatePath, reason: 'Exceeded max_context_files limit' });
       continue;
@@ -371,16 +333,12 @@ function retrieveSelectiveContext({
     }
 
     const content = readResult.buffer.toString('utf8');
-    const lineCount = content.split(/\r?\n/).length;
 
     retrievedFiles.push({
       path: candidatePath,
       sizeBytes: readResult.sizeBytes,
-      lineCount,
       content,
-      reason: snapshotMode === 'git'
-        ? 'Referenced by added workflow step; read from the analyzed commit'
-        : 'Referenced by added workflow step; read from the local workspace'
+      reason: scripts.includes(candidatePath) ? 'script run by a changed workflow' : 'full version of a changed file'
     });
 
     totalBytesRead += readResult.sizeBytes;
@@ -393,8 +351,7 @@ function retrieveSelectiveContext({
       commitSha: resolvedCommit
     },
     retrievedFiles,
-    skippedFiles,
-    diffMeta
+    skippedFiles
   };
 }
 
@@ -403,6 +360,6 @@ module.exports = {
   isBinaryBuffer,
   normalizeRepoPath,
   extractScriptReferencesFromDiff,
-  inspectDiff,
+  listChangedFiles,
   retrieveSelectiveContext
 };

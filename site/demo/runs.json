@@ -1,0 +1,8 @@
+{
+  "note": "Real runs on 2026-12-31 with deepseek-ai/DeepSeek-V4.1-Flash through Featherless, second pass included. Costs are in USD, as reported by the provider.",
+  "demo": {
+    "en": { "seconds": 144 },
+    "pt-BR": { "seconds": 115 }
+  },
+  "testRuns": [0.042701, 0.042349, 0.073608, 0.024091, 0.052418, 0.151378, 0.084771, 0.051282]
+}

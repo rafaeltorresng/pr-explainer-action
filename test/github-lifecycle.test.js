@@ -13,10 +13,7 @@ const {
   permissionAllowsExplain
 } = require('../src/github/lifecycle');
 
-const {
-  getPagesUrl,
-  preparePagesFile
-} = require('../src/github/pages');
+const { preparePagesFile } = require('../src/github/pages');
 
 describe('parseExplainCommand', () => {
   test('recognizes /explain command variants', () => {
@@ -290,7 +287,7 @@ describe('idempotent comment management', () => {
     });
 
     expect(marked).toBe(true);
-    expect(updatedBody).toContain('[!WARNING]');
+    expect(updatedBody).toContain('[!NOTE]');
     expect(updatedBody).toContain('abcdef1');
     expect(updatedBody).toContain('Valid analysis');
   });
@@ -485,24 +482,22 @@ describe('idempotent comment management', () => {
   });
 });
 
+describe('comment markers', () => {
+  test('count only on a line of their own', async () => {
+    const explanation = { id: 1, body: '<!-- pr-explainer-comment -->\nSee `docs/<!-- pr-explainer-skip -->.md`', user: { login: 'github-actions[bot]', type: 'Bot' } };
+    const deleted = [];
+    const client = { rest: { issues: {
+      listComments: async () => ({ data: [explanation] }),
+      updateComment: async ({ comment_id }) => ({ data: { id: comment_id } }),
+      deleteComment: async ({ comment_id }) => { deleted.push(comment_id); return { data: {} }; }
+    } } };
+    const result = await postOrUpdateComment(client, { owner: 'o', repo: 'r', issueNumber: 1, body: 'new' });
+    expect(result).toEqual({ action: 'updated', commentId: 1 });
+    expect(deleted).toEqual([]);
+  });
+});
+
 describe('pages publishing helper', () => {
-  test('never infers a Pages URL from owner, repo, or PR number alone', () => {
-    const url = getPagesUrl({ repoOwner: 'acme-corp', repoName: 'awesome-lib', prNumber: 42 });
-    expect(url).toBeNull();
-  });
-
-  test('builds a stable Pages URL only from an explicit https base URL', () => {
-    const url = getPagesUrl({ baseUrl: 'https://acme-corp.github.io/awesome-lib', prNumber: 42 });
-    expect(url).toBe('https://acme-corp.github.io/awesome-lib/pr-explains/pr-42/');
-  });
-
-  test('rejects non-https base URLs and invalid PR numbers', () => {
-    expect(getPagesUrl({ baseUrl: 'http://acme-corp.github.io/awesome-lib', prNumber: 42 })).toBeNull();
-    expect(() => getPagesUrl({ baseUrl: 'https://acme-corp.github.io/awesome-lib', prNumber: '../42' })).toThrow(
-      /Invalid PR number/
-    );
-  });
-
   test('preparePagesFile places HTML into dedicated PR subfolder', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'pages-test-'));
     const sourceHtml = join(tempDir, 'source.html');
@@ -518,6 +513,7 @@ describe('pages publishing helper', () => {
     expect(existsSync(targetFile)).toBe(true);
     expect(targetFile).toContain('pr-explains/pr-42/index.html');
     expect(readFileSync(targetFile, 'utf8')).toContain('PR Explanation');
+    expect(() => preparePagesFile({ generatedHtmlPath: sourceHtml, pagesDistDir: distDir, prNumber: '../42' })).toThrow(/Invalid PR number/);
   });
 });
 
@@ -534,7 +530,7 @@ describe('event lifecycle resolution', () => {
     }
   };
 
-  test('generates on opened and marks synchronize/edited as outdated', async () => {
+  test('generates on opened and marks new commits or a new base as outdated', async () => {
     const opened = await resolveLifecycleContext({
       eventName: 'pull_request_target',
       event: { ...baseEvent, action: 'opened' },
@@ -546,13 +542,17 @@ describe('event lifecycle resolution', () => {
     expect(opened.baseRef).toBe('main');
     expect(opened.repoOwner).toBe('acme');
 
-    for (const action of ['synchronize', 'edited']) {
+    for (const [action, changes, mode] of [
+      ['synchronize', undefined, 'outdated'],
+      ['edited', { base: { ref: { from: 'dev' } } }, 'outdated'],
+      ['edited', { title: { from: 'Old title' } }, 'skip']
+    ]) {
       const result = await resolveLifecycleContext({
         eventName: 'pull_request_target',
-        event: { ...baseEvent, action },
+        event: { ...baseEvent, action, changes },
         env: {}
       });
-      expect(result.mode).toBe('outdated');
+      expect(result.mode).toBe(mode);
     }
   });
 

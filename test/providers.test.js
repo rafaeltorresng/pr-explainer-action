@@ -14,7 +14,7 @@ describe('provider resolution & config precedence', () => {
   test('defaults to openrouter when no provider is specified', () => {
     const config = resolveConfig({});
     expect(config.provider).toBe('openrouter');
-    expect(config.model).toBe('deepseek/deepseek-v4-flash');
+    expect(config.model).toBe('deepseek/deepseek-v4.1-flash');
     expect(config.apiBaseUrl).toBe('https://openrouter.ai/api/v1');
   });
 
@@ -72,9 +72,9 @@ describe('provider resolution & config precedence', () => {
   });
 
   test('caps output tokens per provider and honors explicit overrides', () => {
-    expect(resolveConfig({}).maxOutputTokens).toBe(16384);
-    expect(resolveConfig({ AI_PROVIDER: 'anthropic' }).maxOutputTokens).toBe(8192);
-    expect(resolveConfig({ AI_PROVIDER: 'anthropic', MAX_OUTPUT_TOKENS: '12000' }).maxOutputTokens).toBe(8192);
+    expect(resolveConfig({}).maxOutputTokens).toBe(32768);
+    expect(resolveConfig({ AI_PROVIDER: 'anthropic' }).maxOutputTokens).toBe(32768);
+    expect(resolveConfig({ AI_PROVIDER: 'anthropic', MAX_OUTPUT_TOKENS: '900000' }).maxOutputTokens).toBe(65536);
     expect(resolveConfig({ AI_PROVIDER: 'featherless', MAX_OUTPUT_TOKENS: '4096' }).maxOutputTokens).toBe(4096);
   });
 
@@ -182,7 +182,7 @@ describe('provider contract tests (mocked HTTP)', () => {
       });
 
       expect(capturedHeaders['HTTP-Referer']).toBe('https://github.com/rafaeltorresng/pr-explainer-action');
-      expect(capturedHeaders['X-Title']).toBe('PR Explainer AI');
+      expect(capturedHeaders['X-Title']).toBe('PR Explainer');
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -257,6 +257,31 @@ describe('provider contract tests (mocked HTTP)', () => {
       expect(result.finishReason).toBe('length');
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('adjusts the request to what a 400 says, and never drops a required field', async () => {
+    const realFetch = globalThis.fetch;
+    const answerWith = (message, body) => {
+      const sent = [];
+      globalThis.fetch = async (_, { body: raw }) => {
+        sent.push(JSON.parse(raw));
+        return sent.length === 1
+          ? new Response(JSON.stringify({ error: { message } }), { status: 400 })
+          : new Response(JSON.stringify(body), { status: 200 });
+      };
+      return sent;
+    };
+    try {
+      const chat = answerWith('max_tokens is too large: 32768. This model supports at most 16384 completion tokens.', { choices: [{ message: { content: '{}' } }] });
+      await callProvider({ ...resolveConfig({ AI_PROVIDER: 'openai', AI_API_KEY: 'k' }), systemInstruction: 's', userPrompt: 'u' });
+      expect(Object.values(chat[1])).toContain(16384);
+
+      const claude = answerWith('max_tokens: 32768 > 32000, which is the maximum allowed number of output tokens', { content: [{ type: 'text', text: '{}' }] });
+      await callProvider({ ...resolveConfig({ AI_PROVIDER: 'anthropic', AI_API_KEY: 'k' }), systemInstruction: 's', userPrompt: 'u' });
+      expect(claude[1].max_tokens).toBe(32000);
+    } finally {
+      globalThis.fetch = realFetch;
     }
   });
 
@@ -361,7 +386,7 @@ describe('provider contract tests (mocked HTTP)', () => {
       callCount++;
       if (callCount === 1) {
         const headers = new Headers();
-        headers.set('retry-after', '7');
+        headers.set('retry-after', '17');
         return {
           status: 429,
           ok: false,
@@ -393,7 +418,7 @@ describe('provider contract tests (mocked HTTP)', () => {
 
       expect(callCount).toBe(2);
       expect(result.rawContent).toBe('{"ok":true}');
-      expect(delays.filter((ms) => ms === 7000)).toHaveLength(1);
+      expect(delays.filter((ms) => ms === 17000)).toHaveLength(1);
     } finally {
       globalThis.fetch = originalFetch;
       globalThis.setTimeout = originalSetTimeout;
