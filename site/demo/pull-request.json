@@ -1,0 +1,8 @@
+{
+  "prTitle": "feat(prompt): include PR description alongside diff in model prompt",
+  "prNumber": "5",
+  "prBody": "## Summary\n- Extract the pull request description (`pull_request.body`) from the GitHub event payload and pass it into the user prompt alongside the existing PR title, PR number, and diff.\n- Add a clearly labeled \"Pull Request description\" section (English and pt-BR) placed after the title/number and before the diff block, so the model receives it as distinct, structured context rather than mixed into the diff.\n- When no description exists, or it is empty/whitespace-only, the section is omitted entirely — behavior for PRs without a description is unchanged.\n- No truncation is applied to the description text (the diff remains capped at 40,000 characters).\n- Updated the system prompt's \"source of truth\" instruction (both languages) so the model treats the PR description as author-stated intent and defers to the diff itself when the two disagree.\n\n## Test plan\n- [x] Unit tests added for `buildUserPrompt`: description present (en), description present (pt-BR), description absent, description whitespace-only.\n- [x] Full test suite passes (24 tests, 0 failures).\n- [x] Manually verified end-to-end with a real GitHub event payload and a mocked OpenRouter response: confirmed the description section appears correctly formatted when present, and is fully omitted when absent.",
+  "commitSha": "cb4990a592e5b8b5c4acc715b96ef977ffc86a88",
+  "repoOwner": "rafaeltorresng",
+  "repoName": "pr-explainer-action"
+}
