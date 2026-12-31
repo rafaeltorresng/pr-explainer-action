@@ -70,7 +70,7 @@ The next pull request you open gets a short comment that links to its page.
 | `xai` | `grok-4.3` |
 | `featherless` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 
-Set `ai_model` to use another model, or `ai_base_url` for any OpenAI-compatible endpoint. Only Featherless has been tested with real requests; the others are covered by tests against recorded formats.
+Set `ai_model` to use another model, or `ai_base_url` for any OpenAI-compatible endpoint. Only Featherless and OpenRouter have been tested with real requests; the others are covered by tests against recorded formats.
 
 ## When it runs
 

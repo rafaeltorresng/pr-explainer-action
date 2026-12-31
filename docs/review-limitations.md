@@ -41,10 +41,14 @@ These do not depend on the model, and the tests cover them.
 
 The report and the project page were opened in Chrome at five widths from 320 to 1440 pixels, in both languages, with and without JavaScript. There was no sideways scrolling and no console error. The quiz, the step-by-step figure and the menu were used with the keyboard alone.
 
+## Seen on GitHub
+
+[Pull request #21](https://github.com/rafaeltorresng/pr-explainer-action/pull/21) was explained by this version on a GitHub runner, with DeepSeek V4.1 Flash through OpenRouter. It took 3 minutes and 28 seconds and cost $0.129. All 37 code references were found in the diff, the page was uploaded and the comment was posted. The diff was too large to send whole, and one of the four checks was cut off. Nobody has checked every statement on that page.
+
 ## Not checked
 
-- **A run on GitHub.** The shell steps of `action.yml` ran on a clone of this repository, on macOS. The workflow has not run on a GitHub runner in this version, so the artifact upload, the comment and the permissions there are untested.
-- **The other providers.** Only Featherless received real requests. OpenAI, Anthropic, xAI, Gemini and OpenRouter are tested against recorded response formats.
-- **Large pull requests.** The largest explained here changed about 930 lines. Beyond the size limit, the Action sends part of the diff and says which files were left out.
+- **Every path on GitHub.** `/explain` with this version, and pull requests from forks, have not run there yet.
+- **The other providers.** Only Featherless and OpenRouter received real requests. OpenAI, Anthropic, xAI and Gemini are tested against recorded response formats.
+- **Large pull requests.** The largest one checked against the code changed about 930 lines. Beyond the size limit, the Action sends part of the diff and says which files were left out.
 - **Screen readers.** The markup was checked, but nobody has listened to it.
 - **Whether it helps.** We have not measured if people review better after reading one of these pages.
