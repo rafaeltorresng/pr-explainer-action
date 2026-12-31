@@ -1,7 +1,7 @@
 name: explain-pr
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   issue_comment:
     types: [created]
@@ -9,7 +9,7 @@ on:
 jobs:
   explain:
     if: |
-      github.event_name == 'pull_request_target' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/explain'))
     runs-on: ubuntu-latest
     concurrency:
@@ -24,8 +24,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Dogfood: run the Action from the trusted base branch. pull_request_target
-      # must never check out or execute PR head code with repository secrets.
+      # Runs the Action as it is in the pull request. Only branches of this
+      # repository get here. For a fork, /explain runs the code on main.
       - uses: ./
         with:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}

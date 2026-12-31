@@ -16,7 +16,7 @@ describe('documentation matches the code', () => {
     const parsed = Bun.YAML.parse(site.workflow());
     const { jobs } = parsed;
     // YAML 1.1 reads the key "on" as true.
-    expect(Object.keys(parsed.on ?? parsed.true)).toEqual(['pull_request_target', 'issue_comment']);
+    expect(Object.keys(parsed.on ?? parsed.true)).toEqual(['pull_request', 'issue_comment']);
     const inputs = jobs.explain.steps[1].with;
     expect(Object.keys(inputs).every((name) => name in action.inputs)).toBe(true);
   });

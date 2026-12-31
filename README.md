@@ -25,7 +25,7 @@ Save your AI key as a repository secret, then add this file to your default bran
 name: explain-pr
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   issue_comment:
     types: [created]
@@ -33,7 +33,7 @@ on:
 jobs:
   explain:
     if: |
-      github.event_name == 'pull_request_target' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/explain'))
     runs-on: ubuntu-latest
     concurrency:
@@ -43,7 +43,6 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      # The trusted base branch. Never check out the pull request here.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -56,8 +55,9 @@ jobs:
 
 The next pull request you open gets a short comment that links to its page.
 
-> [!WARNING]
-> `pull_request_target` gives the workflow access to your secrets, also for pull requests from forks. That is safe here because the workflow checks out your base branch and the Action reads the pull request through Git without running it. Do not check out the pull request's head in this workflow, and do not run its code.
+**Pull requests from forks** do not start on their own, because GitHub does not give them your secrets. Comment `/explain` to get the page for one. The same goes for a pull request with merge conflicts. New commits on a fork do not mark the comment as outdated, so check the commit it names.
+
+**Coming from an older version?** It used `pull_request_target`. Since December 2, 2026, GitHub [blocks that event by default](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/) in public repositories, and the workflow stops before any step runs. Replace the file with the one above.
 
 ### Providers
 
@@ -76,7 +76,7 @@ Set `ai_model` to use another model, or `ai_base_url` for any OpenAI-compatible 
 
 | What happens | What the Action does |
 | --- | --- |
-| A pull request is opened, reopened or marked ready | Writes the page and comments. |
+| A pull request from a branch of the repository is opened, reopened or marked ready | Writes the page and comments. |
 | New commits, or a new base branch | Marks the comment as outdated. No AI request. |
 | Someone with write access comments `/explain` | Writes the page again for the latest commit. |
 | Anyone else comments `/explain` | Replies that it needs write access. No AI request. |

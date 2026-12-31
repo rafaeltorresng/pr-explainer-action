@@ -51,7 +51,7 @@ const en = {
     ['Where your code goes', 'The title, the description, the diff and up to six full files go to the AI provider you choose. Files whose names suggest secrets are left out. There is no PR Explainer server.'],
     ['How far to trust it', 'The Action drops references to lines that do not exist and copies the code from the repository. A second pass compares the text with the diff and answers the quiz without seeing the marked answers. The explanation can still be wrong.'],
     ['What it does not do', 'It is not a reviewer. It does not hunt for bugs, comment on lines or approve anything.'],
-    ['Pull requests from forks', 'They work. The workflow reads the pull request through Git and never runs its code.']
+    ['Pull requests from forks', 'GitHub does not give them your AI key, so they do not start on their own. Someone with write access comments <code>/explain</code>. The Action reads the code through Git and never runs it.']
   ],
 
   footer: {
@@ -106,7 +106,7 @@ const pt = {
     ['Para onde vai o seu código', 'O título, a descrição, o diff e até seis arquivos completos vão para o provedor de IA que você escolher. Arquivos com nome de segredo ficam de fora. Não existe um servidor do PR Explainer.'],
     ['Até onde confiar', 'A Action descarta referências a linhas que não existem e copia o código do repositório. Depois, uma segunda passada compara o texto com o diff e responde ao quiz sem ver o gabarito. A explicação ainda pode estar errada.'],
     ['O que ela não faz', 'Não é um revisor. Não procura bugs, não comenta linhas e não aprova nada.'],
-    ['Pull requests de forks', 'Funcionam. O workflow lê o pull request pelo Git e nunca executa o código dele.']
+    ['Pull requests de forks', 'O GitHub não entrega a sua chave de IA a eles, então não começam sozinhos. Quem tem acesso de escrita comenta <code>/explain</code>. A Action lê o código pelo Git e nunca o executa.']
   ],
 
   footer: {

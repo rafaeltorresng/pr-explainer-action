@@ -13,7 +13,7 @@ function workflow({ provider = 'openrouter', secret = 'OPENROUTER_API_KEY', lang
   return `name: explain-pr
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, edited]
   issue_comment:
     types: [created]
@@ -21,7 +21,7 @@ on:
 jobs:
   explain:
     if: |
-      github.event_name == 'pull_request_target' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/explain'))
     runs-on: ubuntu-latest
     concurrency:
@@ -31,7 +31,6 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      # The trusted base branch. Never check out the pull request here.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
